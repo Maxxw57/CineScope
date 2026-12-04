@@ -1,6 +1,7 @@
 import { ChangeEvent, useMemo } from "react"
 import { AccentColor, useApp } from "../context/AppContext"
 import { useAuth } from "../context/AuthContext"
+import { writeUserList } from "../utils/userStorage"
 import { useToast } from "../context/ToastContext"
 import type { CinePreferences, ThemeMode } from "../types/Preferences"
 
@@ -15,8 +16,8 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (val
   return <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="flex w-full items-center justify-between gap-4 rounded-xl border border-gray-200/80 px-4 py-3 text-left dark:border-white/10"><span className="text-sm font-bold">{label}</span><span className={`relative h-6 w-11 rounded-full transition ${checked ? "bg-blue-600" : "bg-gray-300 dark:bg-gray-700"}`}><span className={`absolute top-1 h-4 w-4 rounded-full bg-white shadow transition ${checked ? "left-6" : "left-1"}`} /></span></button>
 }
 
-const BACKUP_KEYS = ["favorites", "library", "profile", "theme", "accentColor", "cinePreferences", "recommendations:ignored"]
-const BACKUP_PREFIXES = ["favorites:", "library:", "ratings:", "reviews:", "history:", "profile-media:"]
+const BACKUP_KEYS = ["favorites", "library", "profile", "theme", "accentColor", "cinePreferences", "recommendations:ignored", "followedSeries", "cinescope:recent-searches"]
+const BACKUP_PREFIXES = ["favorites:", "library:", "ratings:", "reviews:", "history:", "profile:", "profile-media:", "followedSeries:", "recommendations:ignored:", "cinescope:recent-searches:"]
 /** Clés incluses dans l'export/import (jamais les comptes, la session ni les tentatives de connexion). */
 const isBackupKey = (key: string) => BACKUP_KEYS.includes(key) || BACKUP_PREFIXES.some(prefix => key.startsWith(prefix))
 
@@ -63,7 +64,7 @@ export default function Settings() {
   }
 
   const destructive = (message: string, action: () => void) => { if (window.confirm(message)) action() }
-  const resetRecommendations = () => { localStorage.removeItem("recommendations:ignored"); showToast("Recommandations réinitialisées.", "info") }
+  const resetRecommendations = () => { writeUserList("recommendations:ignored", user?.email, []); showToast("Recommandations réinitialisées.", "info") }
 
   return <main className="cine-settings-page page-enter mx-auto max-w-6xl px-5 py-10 sm:px-8">
     <div className="mb-8"><p className="cine-eyebrow">Centre de contrôle</p><h1 className="mt-2 text-4xl font-black tracking-tight">Paramètres</h1><p className="mt-2 text-gray-500 dark:text-gray-400">Personnalisez CineScope, ses recommandations et vos données.</p></div>

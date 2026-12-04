@@ -81,7 +81,18 @@ export default function Profile() {
   useEffect(() => {
     if (!user) return
 
-    const savedProfile = localStorage.getItem("profile")
+    const profileKey = `profile:${user.email}`
+    let savedProfile = localStorage.getItem(profileKey)
+    if (savedProfile === null) {
+      // Ancien profil commun à tous les comptes : rattaché au premier compte qui se connecte.
+      savedProfile = localStorage.getItem("profile")
+      if (savedProfile !== null) {
+        try {
+          localStorage.setItem(profileKey, savedProfile)
+          localStorage.removeItem("profile")
+        } catch { /* stockage plein : l'ancien profil reste en place */ }
+      }
+    }
     if (savedProfile) {
       try {
         const parsed = JSON.parse(savedProfile) as Partial<ProfileForm>
@@ -95,11 +106,11 @@ export default function Profile() {
         setIsEditing(false)
         return
       } catch {
-        localStorage.removeItem("profile")
+        localStorage.removeItem(profileKey)
       }
     }
 
-    setForm(current => ({ ...current, username: user.username, email: user.email }))
+    setForm({ firstName: "", lastName: "", username: user.username, email: user.email, bio: "" })
     setIsEditing(true)
   }, [user])
 
@@ -163,7 +174,12 @@ export default function Profile() {
       bio: form.bio.trim(),
     }
 
-    localStorage.setItem("profile", JSON.stringify(profileToSave))
+    try {
+      localStorage.setItem(`profile:${user.email}`, JSON.stringify(profileToSave))
+    } catch {
+      showToast("Stockage du navigateur plein : profil non enregistré.", "error")
+      return
+    }
     setForm(profileToSave)
     setSuccess(true)
     setIsEditing(false)

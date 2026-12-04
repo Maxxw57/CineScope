@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 /** Lit une valeur JSON du localStorage ; renvoie `undefined` si absente ou corrompue. */
 export function readStored<T>(key: string): T | undefined {
@@ -17,6 +17,8 @@ type Options<T> = {
   revive?: (value: unknown) => T | undefined
   /** Ancienne clé (non rattachée à un compte) à reprendre si `storageKey` est vide. */
   legacyKey?: string
+  /** Appelé si l'écriture échoue (stockage du navigateur plein, navigation privée…). */
+  onWriteError?: () => void
 }
 
 /**
@@ -49,9 +51,18 @@ export function useStoredState<T>(storageKey: string | null, fallback: T, option
     setState(current)
   }
 
+  const onWriteError = useRef(options.onWriteError)
+  onWriteError.current = options.onWriteError
+
   useEffect(() => {
     if (!current.key) return
-    localStorage.setItem(current.key, JSON.stringify(current.value))
+    try {
+      localStorage.setItem(current.key, JSON.stringify(current.value))
+    } catch {
+      // L'état reste valable en mémoire ; on prévient au lieu de faire planter la page.
+      onWriteError.current?.()
+      return
+    }
     // Données reprises de l'ancienne clé globale : elles appartiennent désormais à ce compte.
     if (options.legacyKey) localStorage.removeItem(options.legacyKey)
   }, [current, options.legacyKey])

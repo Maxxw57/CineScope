@@ -41,7 +41,7 @@ function readAttempts(): Attempts {
 }
 
 function writeAttempts(value: Attempts) {
-  localStorage.setItem(ATTEMPTS_KEY, JSON.stringify(value))
+  try { localStorage.setItem(ATTEMPTS_KEY, JSON.stringify(value)) } catch { /* stockage plein */ }
 }
 
 function getSavedUser(): User | null {
@@ -173,7 +173,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(ATTEMPTS_KEY)
     const loggedUser: User = { email: account!.email, username: account!.username }
     setUser(loggedUser)
-    localStorage.setItem("user", JSON.stringify(loggedUser))
+    // Stockage plein : la connexion reste valable jusqu'au rechargement de la page.
+    try { localStorage.setItem("user", JSON.stringify(loggedUser)) } catch { /* session non conservée */ }
     return { success: true }
   }
 

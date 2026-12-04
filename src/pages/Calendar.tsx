@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import CineModal from "../components/CineModal"
 import { useApp } from "../context/AppContext"
+import { useAuth } from "../context/AuthContext"
+import { isNumber, readUserList, writeUserList } from "../utils/userStorage"
 import {
   CalendarEpisode,
   CalendarMovieRelease,
@@ -20,11 +22,8 @@ type CalendarEntry =
 type Filter = "all" | "movies" | "series" | "followed"
 type ViewMode = "month" | "list"
 
-function readFollowedSeries(): number[] {
-  try {
-    const value = JSON.parse(localStorage.getItem("followedSeries") ?? "[]")
-    return Array.isArray(value) ? value.filter(id => typeof id === "number") : []
-  } catch { return [] }
+function readFollowedSeries(email: string | null): number[] {
+  return readUserList("followedSeries", email, isNumber)
 }
 
 function isoDate(date: Date) {
@@ -58,6 +57,8 @@ function entryPoster(entry: CalendarEntry) {
 
 export default function Calendar() {
   const { addFavorite, addToLibrary, isFavorite, library } = useApp()
+  const { user } = useAuth()
+  const email = user?.email ?? null
   const [movies, setMovies] = useState<CalendarMovieRelease[]>([])
   const [series, setSeries] = useState<CalendarSeriesRelease[]>([])
   const [episodes, setEpisodes] = useState<CalendarEpisode[]>([])
@@ -75,7 +76,7 @@ export default function Calendar() {
     const load = async () => {
       setLoading(true); setError(false)
       try {
-        const followed = readFollowedSeries()
+        const followed = readFollowedSeries(email)
         setFollowedIds(followed)
         const [movieReleases, seriesReleases, episodeResults] = await Promise.all([
           getCalendarMovieReleases(120),
@@ -92,7 +93,7 @@ export default function Calendar() {
     }
     load()
     return () => { cancelled = true }
-  }, [])
+  }, [email])
 
   const entries = useMemo<CalendarEntry[]>(() => [
     ...movies.map(movie => ({ type: "movie" as const, date: movie.date, movie })),
@@ -131,10 +132,10 @@ export default function Calendar() {
   }, [filteredEntries])
 
   const toggleFollow = async (seriesId: number) => {
-    const current = readFollowedSeries()
+    const current = readFollowedSeries(email)
     const following = current.includes(seriesId)
     const next = following ? current.filter(id => id !== seriesId) : [...current, seriesId]
-    localStorage.setItem("followedSeries", JSON.stringify(next))
+    writeUserList("followedSeries", email, next)
     setFollowedIds(next)
     if (following) setEpisodes(currentEpisodes => currentEpisodes.filter(ep => ep.seriesId !== seriesId))
     else {

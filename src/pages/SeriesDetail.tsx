@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import CineModal from "../components/CineModal"
 import SeriesCard from "../components/SeriesCard"
+import { useAuth } from "../context/AuthContext"
+import { isNumber, readUserList, writeUserList } from "../utils/userStorage"
 import { getSeasonEpisodes, getSeriesDetails, getSeriesWatchProviders, getSimilarSeries, WatchProviders } from "../services/tmdb"
 import { Series, SeriesEpisode } from "../types/Series"
 
@@ -12,22 +14,47 @@ export default function SeriesDetail() {
   const [watchProviders, setWatchProviders] = useState<WatchProviders | null>(null)
   const [followed, setFollowed] = useState(false)
 
-  useEffect(() => { let cancelled = false; setLoading(true); Promise.all([getSeriesDetails(seriesId), getSimilarSeries(seriesId)]).then(([detail, rec]) => { if (!cancelled) { setSeries(detail); setSimilar(rec.series.slice(0, 4)) } }).catch(() => !cancelled && setError(true)).finally(() => !cancelled && setLoading(false)); return () => { cancelled = true } }, [seriesId])
+  const { user } = useAuth()
+  const email = user?.email ?? null
+  const seasonRequest = useRef(0)
+
+  useEffect(() => {
+    let cancelled = false
+    // Nouvelle série : on repart d'un état propre, sinon la saison, les épisodes
+    // ou l'erreur de la série précédente restent affichés.
+    seasonRequest.current++
+    setLoading(true); setError(false); setSeries(null); setSimilar([])
+    setSeason(null); setEpisodes([]); setEpisodesLoading(false); setTrailerOpen(false)
+    Promise.all([getSeriesDetails(seriesId), getSimilarSeries(seriesId)])
+      .then(([detail, rec]) => { if (!cancelled) { setSeries(detail); setSimilar(rec.series.slice(0, 4)) } })
+      .catch(() => { if (!cancelled) setError(true) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [seriesId])
   useEffect(() => { let cancelled = false; getSeriesWatchProviders(seriesId, "FR").then(data => { if (!cancelled) setWatchProviders(data) }).catch(() => { if (!cancelled) setWatchProviders(null) }); return () => { cancelled = true } }, [seriesId])
   useEffect(() => {
-    try {
-      const ids = JSON.parse(localStorage.getItem("followedSeries") ?? "[]") as number[]
-      setFollowed(Array.isArray(ids) && ids.includes(seriesId))
-    } catch { setFollowed(false) }
-  }, [seriesId])
+    setFollowed(readUserList("followedSeries", email, isNumber).includes(seriesId))
+  }, [seriesId, email])
   const toggleFollow = () => {
-    let ids: number[] = []
-    try { const saved = JSON.parse(localStorage.getItem("followedSeries") ?? "[]"); if (Array.isArray(saved)) ids = saved.filter(id => typeof id === "number") } catch { ids = [] }
+    const ids = readUserList("followedSeries", email, isNumber)
     const next = ids.includes(seriesId) ? ids.filter(id => id !== seriesId) : [...ids, seriesId]
-    localStorage.setItem("followedSeries", JSON.stringify(next))
+    writeUserList("followedSeries", email, next)
     setFollowed(next.includes(seriesId))
   }
-  const openSeason = async (n: number) => { setSeason(n); setEpisodesLoading(true); try { setEpisodes(await getSeasonEpisodes(seriesId, n)) } finally { setEpisodesLoading(false) } }
+  const openSeason = async (n: number) => {
+    // Seule la dernière saison demandée s'affiche, même si une réponse plus ancienne arrive après.
+    const request = ++seasonRequest.current
+    const isCurrent = () => request === seasonRequest.current
+    setSeason(n); setEpisodes([]); setEpisodesLoading(true)
+    try {
+      const list = await getSeasonEpisodes(seriesId, n)
+      if (isCurrent()) setEpisodes(list)
+    } catch {
+      if (isCurrent()) setEpisodes([])
+    } finally {
+      if (isCurrent()) setEpisodesLoading(false)
+    }
+  }
 
   if (loading) return <main className="mx-auto max-w-7xl px-4 py-20 text-center font-bold">Chargement de la série...</main>
   if (error || !series) return <main className="mx-auto max-w-4xl px-4 py-20 text-center"><h1 className="text-3xl font-black">Série introuvable</h1><Link to="/series" className="cine-button-secondary mt-6 inline-flex">Retour aux séries</Link></main>

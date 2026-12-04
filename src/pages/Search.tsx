@@ -2,6 +2,8 @@ import { FormEvent, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import MovieCard from "../components/MovieCard"
 import SeriesCard from "../components/SeriesCard"
+import { useAuth } from "../context/AuthContext"
+import { isString, readUserList, writeUserList } from "../utils/userStorage"
 import { ActorSearchResult, searchActors, searchMovies, searchSeries } from "../services/tmdb"
 import { Movie } from "../types/Movie"
 import { Series } from "../types/Series"
@@ -18,20 +20,26 @@ export default function Search() {
   const [searched, setSearched] = useState(false)
   const [lastQuery, setLastQuery] = useState("")
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [recent, setRecent] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]") } catch { return [] }
-  })
+  const { user } = useAuth()
+  const email = user?.email ?? null
+  const [recent, setRecent] = useState<string[]>(() => readUserList(RECENT_KEY, email, isString))
+  /** Numéro de la dernière recherche lancée : les réponses des précédentes sont ignorées. */
+  const searchRequest = useRef(0)
+
+  useEffect(() => { setRecent(readUserList(RECENT_KEY, email, isString)) }, [email])
 
   const cancel = () => { if (timerRef.current) clearTimeout(timerRef.current) }
   const remember = (value: string) => {
     const next = [value, ...recent.filter(x => x.toLowerCase() !== value.toLowerCase())].slice(0, 6)
     setRecent(next)
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+    writeUserList(RECENT_KEY, email, next)
   }
 
   const runSearch = async (value: string) => {
     const clean = value.trim()
     if (!clean) return
+    const request = ++searchRequest.current
+    const isCurrent = () => request === searchRequest.current
     setLoading(true)
     setError(null)
     setSearched(true)
@@ -43,13 +51,14 @@ export default function Search() {
         searchSeries(clean, 1),
         searchActors(clean, 1),
       ])
+      if (!isCurrent()) return
       setMovies(movieData.movies)
       setSeries(seriesData.series)
       setActors(actorData.actors)
     } catch {
-      setError("Impossible d'effectuer la recherche TMDB.")
+      if (isCurrent()) setError("Impossible d'effectuer la recherche TMDB.")
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }
 
@@ -58,6 +67,10 @@ export default function Search() {
     const value = query.trim()
     if (value.length < 2) {
       if (!value) {
+        // Champ vidé : une recherche encore en cours ne doit plus rien afficher.
+        searchRequest.current++
+        setLoading(false)
+        setError(null)
         setMovies([])
         setSeries([])
         setActors([])

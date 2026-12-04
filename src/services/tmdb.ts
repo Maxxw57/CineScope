@@ -589,27 +589,56 @@ function isoDate(date: Date) {
   return `${year}-${month}-${day}`
 }
 
-export async function getCalendarMovieReleases(days = 120): Promise<CalendarMovieRelease[]> {
+/** Nombre de pages TMDB (20 résultats chacune) chargées par type de sortie. */
+const CALENDAR_PAGES = 5
+
+/** Charge les premières pages d'une liste TMDB ; la première indique combien il en existe. */
+async function requestPages<T>(makePath: (page: number) => string, maxPages: number): Promise<T[]> {
+  const first = await request<{ results: T[]; total_pages: number }>(makePath(1))
+  const lastPage = Math.min(first.total_pages, maxPages)
+  const others = await Promise.all(
+    Array.from({ length: Math.max(0, lastPage - 1) }, (_, index) =>
+      // Une page en échec ne doit pas vider tout le calendrier.
+      request<{ results: T[] }>(makePath(index + 2)).catch(() => ({ results: [] as T[] }))
+    )
+  )
+  return [first, ...others].flatMap(page => page.results)
+}
+
+function calendarWindow(days: number) {
   const today = new Date()
   const end = new Date(today)
   end.setDate(end.getDate() + days)
+  return { from: isoDate(today), to: isoDate(end) }
+}
 
-  const params = new URLSearchParams({
+/**
+ * Sorties cinéma en France sur la période. Triées par popularité côté TMDB :
+ * on obtient ainsi les films attendus de toute la période, et non les 20
+ * premiers par ordre chronologique.
+ */
+export async function getCalendarMovieReleases(days = 120): Promise<CalendarMovieRelease[]> {
+  const { from, to } = calendarWindow(days)
+  const makePath = (page: number) => `/discover/movie?${new URLSearchParams({
     language: "fr-FR",
     include_adult: "false",
     region: "FR",
-    sort_by: "primary_release_date.asc",
-    "primary_release_date.gte": isoDate(today),
-    "primary_release_date.lte": isoDate(end),
-    "release_date.gte": isoDate(today),
-    "release_date.lte": isoDate(end),
+    sort_by: "popularity.desc",
+    "primary_release_date.gte": from,
+    "primary_release_date.lte": to,
+    "release_date.gte": from,
+    "release_date.lte": to,
     with_release_type: "2|3",
-    page: "1",
+    page: String(page),
+  })}`
+
+  const unique = new Map<number, TmdbMovie>()
+  ;(await requestPages<TmdbMovie>(makePath, CALENDAR_PAGES)).forEach(movie => {
+    if (movie.release_date) unique.set(movie.id, movie)
   })
 
-  const data = await request<TmdbPage>(`/discover/movie?${params}`)
-  return data.results
-    .filter(movie => Boolean(movie.release_date))
+  return [...unique.values()]
+    .sort((a, b) => a.release_date!.localeCompare(b.release_date!))
     .map(movie => ({
       id: movie.id,
       title: movie.title,
@@ -619,44 +648,32 @@ export async function getCalendarMovieReleases(days = 120): Promise<CalendarMovi
     }))
 }
 
+/** Nouvelles séries sur la période, les plus populaires d'abord côté TMDB (voir ci-dessus). */
 export async function getCalendarSeriesReleases(days = 120): Promise<CalendarSeriesRelease[]> {
-  const today = new Date()
-  const end = new Date(today)
-  end.setDate(end.getDate() + days)
-
-  const makeParams = (page: number) => new URLSearchParams({
+  const { from, to } = calendarWindow(days)
+  const makePath = (page: number) => `/discover/tv?${new URLSearchParams({
     language: "fr-FR",
     include_adult: "false",
-    sort_by: "first_air_date.asc",
-    "first_air_date.gte": isoDate(today),
-    "first_air_date.lte": isoDate(end),
+    sort_by: "popularity.desc",
+    "first_air_date.gte": from,
+    "first_air_date.lte": to,
     page: String(page),
-  })
-  
-  const [page1, page2, page3, genres] = await Promise.all([
-    request<TmdbSeriesPage>(`/discover/tv?${makeParams(1)}`),
-    request<TmdbSeriesPage>(`/discover/tv?${makeParams(2)}`),
-    request<TmdbSeriesPage>(`/discover/tv?${makeParams(3)}`),
-    getSeriesGenreMap(),
-  ])
+  })}`
 
   const unique = new Map<number, TmdbSeries>()
-  ;[...page1.results, ...page2.results, ...page3.results].forEach(series => {
+  ;(await requestPages<TmdbSeries>(makePath, CALENDAR_PAGES)).forEach(series => {
     if (series.first_air_date) unique.set(series.id, series)
   })
 
   return [...unique.values()]
-    .sort((a, b) => (a.first_air_date ?? "").localeCompare(b.first_air_date ?? ""))
-    .map(series => {
-      const mapped = mapSeries(series, genres)
-      return {
-        id: mapped.id,
-        title: mapped.title,
-        date: series.first_air_date!,
-        poster: mapped.poster,
-        rating: mapped.rating,
-      }
-    })
+    .sort((a, b) => a.first_air_date!.localeCompare(b.first_air_date!))
+    .map(series => ({
+      id: series.id,
+      title: series.name,
+      date: series.first_air_date!,
+      poster: posterUrl(series.poster_path),
+      rating: Number((series.vote_average ?? 0).toFixed(1)),
+    }))
 }
 
 export async function getNextSeriesEpisode(seriesId: number): Promise<CalendarEpisode | null> {

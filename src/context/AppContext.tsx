@@ -54,6 +54,11 @@ const reviveRecord = <T,>(value: unknown): Record<string, T> | undefined =>
 const reviveLibrary = (value: unknown): LibraryMovie[] | undefined =>
   reviveArray<Movie & { status?: LibraryStatus }>(value)?.map(movie => ({ ...movie, status: movie.status ?? "watchlist" }))
 
+/** Réglages d'affichage : s'ils ne peuvent pas être écrits, ils restent actifs pour la session. */
+function safeSetItem(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch { /* stockage plein ou indisponible */ }
+}
+
 function loadPreferences(): CinePreferences {
   const parsed = readStored<Partial<CinePreferences>>("cinePreferences")
   if (!parsed || typeof parsed !== "object") return defaultPreferences
@@ -78,12 +83,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isLoggedIn = !!user
   // Données propres à chaque compte : `null` quand personne n'est connecté.
   const userKey = (name: string) => (user ? `${name}:${user.email}` : null)
+  const warnStorageFull = useCallback(() => {
+    showToast("Stockage du navigateur plein : ce changement ne sera pas conservé. Allège tes images de profil.", "error")
+  }, [showToast])
 
-  const [favorites, setFavorites] = useStoredState<Movie[]>(userKey("favorites"), [], { revive: reviveArray, legacyKey: "favorites" })
-  const [library, setLibrary] = useStoredState<LibraryMovie[]>(userKey("library"), [], { revive: reviveLibrary, legacyKey: "library" })
-  const [ratings, setRatings] = useStoredState<Record<string, number>>(userKey("ratings"), {}, { revive: reviveRecord })
-  const [reviews, setReviews] = useStoredState<Record<string, string>>(userKey("reviews"), {}, { revive: reviveRecord })
-  const [history, setHistory] = useStoredState<HistoryEntry[]>(userKey("history"), [], { revive: reviveArray })
+  const [favorites, setFavorites] = useStoredState<Movie[]>(userKey("favorites"), [], { revive: reviveArray, legacyKey: "favorites", onWriteError: warnStorageFull })
+  const [library, setLibrary] = useStoredState<LibraryMovie[]>(userKey("library"), [], { revive: reviveLibrary, legacyKey: "library", onWriteError: warnStorageFull })
+  const [ratings, setRatings] = useStoredState<Record<string, number>>(userKey("ratings"), {}, { revive: reviveRecord, onWriteError: warnStorageFull })
+  const [reviews, setReviews] = useStoredState<Record<string, string>>(userKey("reviews"), {}, { revive: reviveRecord, onWriteError: warnStorageFull })
+  const [history, setHistory] = useStoredState<HistoryEntry[]>(userKey("history"), [], { revive: reviveArray, onWriteError: warnStorageFull })
 
   const [movies, setMovies] = useState<Movie[]>([])
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "light")
@@ -117,7 +125,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.dataset.motion = preferences.animations ? preferences.motionLevel : "off"
     document.documentElement.dataset.effectIntensity = preferences.motionLevel
     document.documentElement.dataset.density = preferences.cardDensity
-    localStorage.setItem("cinePreferences", JSON.stringify(preferences))
+    safeSetItem("cinePreferences", JSON.stringify(preferences))
   }, [preferences])
 
   useEffect(() => {
@@ -128,7 +136,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const newTheme = theme === "dark" ? "light" : "dark"
     setTheme(newTheme)
     setPreferences(current => ({ ...current, themeMode: newTheme }))
-    localStorage.setItem("theme", newTheme)
+    safeSetItem("theme", newTheme)
   }
 
   const updatePreferences = (patch: Partial<CinePreferences>) => {
@@ -142,7 +150,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setAccentColor = (accent: AccentColor) => {
     setAccentColorState(accent)
-    localStorage.setItem("accentColor", accent)
+    safeSetItem("accentColor", accent)
     showToast("Couleur CineScope mise à jour.", "info")
   }
 

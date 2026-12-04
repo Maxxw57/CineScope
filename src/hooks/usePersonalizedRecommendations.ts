@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
+import { useAuth } from "../context/AuthContext"
+import { isNumber, readUserList, writeUserList } from "../utils/userStorage"
 import { useApp } from "../context/AppContext"
 import { getPersonalizedRecommendations } from "../services/tmdb"
 import type { Movie } from "../types/Movie"
@@ -31,19 +33,23 @@ function uniqueMovies(movies: Movie[], excluded: Set<number>) {
   })
 }
 
+const IGNORED_KEY = "recommendations:ignored"
+
 export function usePersonalizedRecommendations() {
   const { library, favorites, history, ratings, preferences } = useApp()
   const [sections, setSections] = useState<RecommendationSection[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [refreshKey, setRefreshKey] = useState(0)
-  const [ignoredIds, setIgnoredIds] = useState<number[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem("recommendations:ignored") ?? "[]")
-    } catch {
-      return []
-    }
-  })
+  const { user } = useAuth()
+  const email = user?.email ?? null
+  const [ignoredIds, setIgnoredIds] = useState<number[]>(() => readUserList(IGNORED_KEY, email, isNumber))
+
+  useEffect(() => {
+    // Changement de compte : on recharge sa liste (sans relancer de chargement si elle est identique).
+    const next = readUserList(IGNORED_KEY, email, isNumber)
+    setIgnoredIds(current => (current.length === next.length && current.every((id, index) => id === next[index]) ? current : next))
+  }, [email])
 
   const profile = useMemo(() => {
     const librarySource = preferences.recommendations.useLibrary ? library : []
@@ -141,11 +147,9 @@ export function usePersonalizedRecommendations() {
   }, [profile, refreshKey, library.length, favorites.length, preferences])
 
   const ignoreMovie = (id: number) => {
-    setIgnoredIds(current => {
-      const next = [...new Set([...current, id])]
-      localStorage.setItem("recommendations:ignored", JSON.stringify(next))
-      return next
-    })
+    const next = [...new Set([...ignoredIds, id])]
+    setIgnoredIds(next)
+    writeUserList(IGNORED_KEY, email, next)
     setSections(current => current.map(section => ({
       ...section,
       movies: section.movies.filter(movie => movie.id !== id),

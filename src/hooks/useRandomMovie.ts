@@ -47,18 +47,29 @@ export function useRandomMovie() {
     getMovieGenres().then(setGenres).catch(() => setGenres([]))
   }, [])
 
+  // Lus via des refs : ajouter le film tiré à sa liste ne doit pas relancer un tirage.
+  const libraryRef = useRef(library)
+  libraryRef.current = library
+  const preferredGenresRef = useRef(preferredGenres)
+  preferredGenresRef.current = preferredGenres
+  const drawRequest = useRef(0)
+
   const draw = useCallback(async () => {
+    // Seul le dernier tirage lancé a le droit de mettre à jour l'affichage.
+    const request = ++drawRequest.current
+    const isCurrent = () => request === drawRequest.current
+    const currentLibrary = libraryRef.current
     const startedAt = Date.now()
     setLoading(true)
     setError(null)
     try {
       if (mode === "library") {
-        if (!library.length) {
+        if (!currentLibrary.length) {
           setMovie(null)
           throw new Error("Ta bibliothèque est vide. Ajoute d’abord des films pour utiliser ce mode.")
         }
 
-        const candidates = library.filter(item => {
+        const candidates = currentLibrary.filter(item => {
           const genreOk = !filters.genreName || movieGenres(item).some(g => g.toLowerCase() === filters.genreName?.toLowerCase())
           const durationOk = !filters.maxDuration || !item.duration || item.duration <= filters.maxDuration
           const ratingOk = !filters.minRating || item.rating >= filters.minRating
@@ -70,22 +81,23 @@ export function useRandomMovie() {
       }
 
       const result = await getRandomMovie({
-        preferredGenres: mode === "tastes" ? preferredGenres : [],
-        excludedIds: preferences.randomExcludeWatched ? library.filter(item => item.status === "watched").map(item => item.id) : library.map(item => item.id),
+        preferredGenres: mode === "tastes" ? preferredGenresRef.current : [],
+        excludedIds: preferences.randomExcludeWatched ? currentLibrary.filter(item => item.status === "watched").map(item => item.id) : currentLibrary.map(item => item.id),
         genreId: filters.genreId,
         maxDuration: mode === "short" ? Math.min(filters.maxDuration ?? 100, 100) : filters.maxDuration,
         minRating: mode === "top" ? Math.max(filters.minRating ?? 7.5, 7.5) : Math.max(filters.minRating ?? 0, preferences.minimumTmdbRating),
       })
+      if (!isCurrent()) return
       if (!result) throw new Error("Aucun film disponible pour ce tirage. Essaie avec moins de filtres.")
       setMovie(result)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de tirer un film.")
+      if (isCurrent()) setError(err instanceof Error ? err.message : "Impossible de tirer un film.")
     } finally {
       const remaining = 500 - (Date.now() - startedAt)
       if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining))
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
-  }, [filters, library, mode, preferredGenres, preferences.minimumTmdbRating, preferences.randomExcludeWatched])
+  }, [filters, mode, preferences.minimumTmdbRating, preferences.randomExcludeWatched])
 
   useEffect(() => { void draw() }, [draw])
 
